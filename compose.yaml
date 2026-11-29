@@ -25,6 +25,8 @@ services:
       - /tmp:size=64m
 
     environment:
+      # The host's zone, from .env (TZ there), else Europe/Berlin.
+      TZ: ${TZ:-Europe/Berlin}
       TMPDIR: /tmp
       BACKEND_ADDR: ":8080"
       BACKEND_LOG_LEVEL: "${BACKEND_LOG_LEVEL:-info}"
