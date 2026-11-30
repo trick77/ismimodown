@@ -1,10 +1,12 @@
-// The ESM build, not lib/core.
+// Must resolve to the ESM build (esm/core.js), never the CommonJS lib/core.js.
 //
-// lib/ is CommonJS, and its default export survives bundling as an object
-// rather than a component: the page died with React error #130 ("expected a
-// string but got: object") while every unit test passed, because the tests mock
-// this module. Caught only by loading the built bundle in a real browser.
-import ReactEChartsCore from "echarts-for-react/esm/core";
+// The package's exports map only exposes lib/* specifiers; its "module"
+// condition maps them to esm/*, which Vite picks. If the CommonJS file is
+// bundled instead, its default export survives as an object rather than a
+// component: the page died with React error #130 ("expected a string but got:
+// object") while every unit test passed, because the tests mock this module.
+// Caught only by loading the built bundle in a real browser.
+import ReactEChartsCore from "echarts-for-react/lib/core";
 import * as echarts from "echarts/core";
 import { BarChart, LineChart } from "echarts/charts";
 import {

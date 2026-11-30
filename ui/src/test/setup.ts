@@ -10,6 +10,6 @@ afterEach(cleanup);
 // jsdom has no canvas, and ECharts renders to one. The charts' logic lives in
 // pure option builders that are tested directly, so the renderer is stubbed
 // once here rather than mocked in each test file.
-vi.mock("echarts-for-react/esm/core", () => ({
+vi.mock("echarts-for-react/lib/core", () => ({
   default: () => null,
 }));
