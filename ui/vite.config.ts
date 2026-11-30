@@ -5,6 +5,27 @@ import tailwindcss from "@tailwindcss/vite";
 // otherwise, and warns on every build without it.
 import { stripCommentsPlugin } from "./build/strip-comments.ts";
 import { staticCopyPlugin } from "./build/static-copy.ts";
+import type { Plugin } from "vite";
+
+// echarts-for-react's CommonJS lib/ bundles as an object, not a component: the
+// page dies with React error #130 while tsc and the mocked tests stay green.
+function echartsEsmOnlyPlugin(): Plugin {
+  return {
+    name: "echarts-esm-only",
+    apply: "build",
+    load(id) {
+      const path = id.replace(/\\/g, "/").split("?")[0];
+      if (path.includes("/node_modules/echarts-for-react/lib/")) {
+        this.error(
+          `the CommonJS build of echarts-for-react was resolved (${path}); ` +
+            "it breaks every chart with React error #130. Run `npm ci` " +
+            "so the locked version's exports map resolves to esm/.",
+        );
+      }
+      return null;
+    },
+  };
+}
 
 // The tests format dates in a fixed zone, whatever the machine's: vitest's
 // workers inherit it from here.
@@ -14,7 +35,13 @@ export default defineConfig({
   // static-copy before strip-comments: the first consumes the marker comment
   // the second would otherwise delete. Their enforce/order settings say the
   // same thing, so this line is belt to that; keep both.
-  plugins: [react(), tailwindcss(), staticCopyPlugin(), stripCommentsPlugin()],
+  plugins: [
+    react(),
+    tailwindcss(),
+    staticCopyPlugin(),
+    stripCommentsPlugin(),
+    echartsEsmOnlyPlugin(),
+  ],
   // Straight into the Go binary's embed directory, so `go build` bakes the real
   // bundle in. Never the Vite default ui/dist.
   //

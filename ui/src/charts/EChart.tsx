@@ -5,7 +5,8 @@
 // bundled instead, its default export survives as an object rather than a
 // component: the page died with React error #130 ("expected a string but got:
 // object") while every unit test passed, because the tests mock this module.
-// Caught only by loading the built bundle in a real browser.
+// Caught only by loading the built bundle in a real browser. The production
+// build now refuses the CommonJS file outright: see vite.config.ts.
 import ReactEChartsCore from "echarts-for-react/lib/core";
 import * as echarts from "echarts/core";
 import { BarChart, LineChart } from "echarts/charts";
