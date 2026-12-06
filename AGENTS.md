@@ -37,7 +37,7 @@ DB: read `docs/schema.md` first, regenerate per its header; `model.go` comments 
 Tests: `openTestDB(t)` real file in `t.TempDir()`, never `:memory:`. No real API calls, ever.
 
 - Commit subjects + PR titles: Go style `area: what` (`backend: …`, `ui: …`), gated by ship; release notes list them by area.
-- Fresh clone: `ship hooks` before the first push (check, conform and init install it too); without the pre-push hook a push skips the gate.
+- Fresh clone: `make hooks` before the first push (no Makefile: `go run github.com/trick77/ship@master hooks`; check, conform and init install it too); without the pre-push hook a push skips the gate.
 - Release: `gh workflow run Release -f bump=auto`.
 
 Keep every `compose.yaml` hardening line.
