@@ -6,6 +6,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/trick77/ship/kit/waittest"
 )
 
 // Twenty concurrent misses on one key are one build. This is the shape the
@@ -39,10 +41,7 @@ func TestConcurrentMissesShareOneBuild(t *testing.T) {
 
 	// Let every caller arrive while the first build is still running, then
 	// let it finish.
-	deadline := time.Now().Add(5 * time.Second)
-	for builds.Load() == 0 && time.Now().Before(deadline) {
-		time.Sleep(time.Millisecond)
-	}
+	waittest.For(t, "the first build to start", func() bool { return builds.Load() > 0 })
 	time.Sleep(20 * time.Millisecond)
 	close(release)
 	wg.Wait()
@@ -143,16 +142,17 @@ func TestQueuedMissIsAnsweredByAWarmUp(t *testing.T) {
 		}
 	}()
 
-	// The caller is now queued on the slot. Fill its key, then release.
-	time.Sleep(20 * time.Millisecond)
+	// An open flight means the caller has missed the cache and heads for the
+	// slot. Fill its key, then release.
+	waittest.For(t, "the caller to queue on the slot", func() bool {
+		c.flightMu.Lock()
+		defer c.flightMu.Unlock()
+		return len(c.flights) == 1
+	})
 	c.put("k", []byte("warm"))
 	<-c.build
 
-	select {
-	case <-built:
-	case <-time.After(5 * time.Second):
-		t.Fatal("queued caller never returned")
-	}
+	waittest.Done(t, "the queued caller to return", built)
 }
 
 // A build that panics must release the build slot and the flight, or the
@@ -181,9 +181,5 @@ func TestAPanickingBuildReleasesTheSlotAndTheFlight(t *testing.T) {
 			t.Errorf("other key: %v", err)
 		}
 	}()
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("the cache stayed wedged after a panicking build")
-	}
+	waittest.Done(t, "the cache to answer after a panicking build", done)
 }

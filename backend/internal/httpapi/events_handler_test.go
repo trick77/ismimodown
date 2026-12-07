@@ -13,6 +13,7 @@ import (
 	"github.com/trick77/ismimodown/internal/samples"
 	"github.com/trick77/ship/kit/ratelimit"
 	"github.com/trick77/ship/kit/sse"
+	"github.com/trick77/ship/kit/waittest"
 )
 
 // The stream is the reason the dashboard updates without polling, so it has to
@@ -48,13 +49,7 @@ func TestEventsStreamsAPublishedCycle(t *testing.T) {
 	}
 
 	// Wait until the handler has actually subscribed, then publish.
-	deadline := time.Now().Add(3 * time.Second)
-	for broker.Len() == 0 {
-		if time.Now().After(deadline) {
-			t.Fatal("handler never subscribed")
-		}
-		time.Sleep(2 * time.Millisecond)
-	}
+	waittest.For(t, "the handler to subscribe", func() bool { return broker.Len() > 0 })
 	broker.Publish([]byte(`{"cycle_id":42}`))
 
 	scanner := bufio.NewScanner(resp.Body)
@@ -179,20 +174,16 @@ func TestEventsReturnsWhenShutdownIsSignalled(t *testing.T) {
 	defer func() { _ = resp.Body.Close() }()
 
 	// Wait until the handler is actually subscribed and streaming.
-	deadline := time.Now().Add(3 * time.Second)
-	for broker.Len() == 0 {
-		if time.Now().After(deadline) {
-			t.Fatal("handler never subscribed")
-		}
-		time.Sleep(2 * time.Millisecond)
-	}
+	waittest.For(t, "the handler to subscribe", func() bool { return broker.Len() > 0 })
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	// The daemon's drain time. It is below sseHeartbeat, so a handler that only
+	// notices the closed hub at its next heartbeat fails here too.
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
 	shutdownErr := make(chan error, 1)
 	go func() { shutdownErr <- srv.Config.Shutdown(ctx) }()
 
-	// The body must reach EOF quickly, without the client cancelling, and
+	// The body must reach EOF without the client cancelling, and
 	// Shutdown must drain rather than run out its deadline.
 	done := make(chan struct{})
 	go func() {
@@ -204,11 +195,7 @@ func TestEventsReturnsWhenShutdownIsSignalled(t *testing.T) {
 			}
 		}
 	}()
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("stream did not close on shutdown; Shutdown would hang until its timeout")
-	}
+	waittest.Done(t, "the stream to close on shutdown", done)
 	if err := <-shutdownErr; err != nil {
 		t.Errorf("Shutdown = %v, want a clean drain", err)
 	}

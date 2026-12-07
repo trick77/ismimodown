@@ -16,6 +16,7 @@ import (
 	"github.com/trick77/ismimodown/internal/probe"
 	"github.com/trick77/ismimodown/internal/samples"
 	"github.com/trick77/ismimodown/internal/store"
+	"github.com/trick77/ship/kit/waittest"
 )
 
 func openTestDB(t *testing.T) *sql.DB {
@@ -53,9 +54,8 @@ func (f *fakePinger) Ping(_ context.Context, target, _ string) probe.NetResult {
 // fakeProber records what it was asked and can block, so the overrun guard is
 // testable without timing luck.
 type fakeProber struct {
-	mu      sync.Mutex
-	reqs    []probe.Request
-	running atomic.Int32
+	mu   sync.Mutex
+	reqs []probe.Request
 	// block holds a run inside Run until closed. blockModel scopes that to ONE
 	// model: blocking every model would deadlock the overrun test, because the
 	// second cycle's other model would wait on the same channel instead of
@@ -66,9 +66,6 @@ type fakeProber struct {
 }
 
 func (f *fakeProber) Run(_ context.Context, req probe.Request) (probe.InferResult, error) {
-	f.running.Add(1)
-	defer f.running.Add(-1)
-
 	f.mu.Lock()
 	f.reqs = append(f.reqs, req)
 	f.mu.Unlock()
@@ -110,17 +107,10 @@ func (o *overlapProber) Run(_ context.Context, req probe.Request) (probe.InferRe
 	}, nil
 }
 
-// waitFor spins until cond holds, so a test can synchronise on a probe actually
-// being in flight instead of on a sleep long enough to usually work.
-func waitFor(t *testing.T, cond func() bool) {
+// waitForRequest waits until the prober has recorded its first request.
+func waitForRequest(t *testing.T, f *fakeProber) {
 	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
-	for !cond() {
-		if time.Now().After(deadline) {
-			t.Fatal("condition never held")
-		}
-		time.Sleep(time.Millisecond)
-	}
+	waittest.For(t, "the first probe to be in flight", func() bool { return len(f.requests()) > 0 })
 }
 
 func (f *fakeProber) requests() []probe.Request {
@@ -449,7 +439,7 @@ func TestASecondCycleWaitsForTheFirstsProbeRatherThanSkippingIt(t *testing.T) {
 	// A cycle that blocks inside its first probe.
 	first := make(chan struct{})
 	go func() { defer close(first); s.RunCycle(context.Background()) }()
-	waitFor(t, func() bool { return prober.running.Load() == 1 })
+	waitForRequest(t, prober)
 
 	// A second cycle, fired while that probe is still in flight.
 	second := make(chan struct{})
@@ -562,11 +552,14 @@ func TestConsecutiveDispatchesAreSeparatedByTheGap(t *testing.T) {
 		waits []time.Duration
 	)
 	db := openTestDB(t)
+	// A frozen clock: the whole gap is still outstanding when it is asked for.
+	now := time.Now()
 	s := New(Deps{
 		Store:  samples.New(db),
 		Prober: &fakeProber{},
 		Pinger: &fakePinger{},
 		Models: []string{"mimo-v2.6-flash", "mimo-v2.6-pro"},
+		Now:    func() time.Time { return now },
 		Wait: func(ctx context.Context, d time.Duration) bool {
 			mu.Lock()
 			waits = append(waits, d)
@@ -585,11 +578,8 @@ func TestConsecutiveDispatchesAreSeparatedByTheGap(t *testing.T) {
 		t.Fatalf("gaps waited = %d, want 1 (one before each call after the first)", len(waits))
 	}
 	for i, d := range waits {
-		// The fake prober returns instantly, so the whole gap is still outstanding
-		// by the time it is asked for; the slack only covers the scheduler's own
-		// bookkeeping between release and acquire.
-		if d > DispatchGap || d < DispatchGap-time.Second {
-			t.Errorf("gap %d = %v, want ~%v", i, d, DispatchGap)
+		if d != DispatchGap {
+			t.Errorf("gap %d = %v, want %v", i, d, DispatchGap)
 		}
 	}
 }
@@ -692,11 +682,7 @@ func TestRunStopsOnContextCancel(t *testing.T) {
 	go func() { defer close(done); s.Run(ctx) }()
 
 	cancel()
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("Run did not stop after its context was cancelled")
-	}
+	waittest.Done(t, "Run to stop after its context was cancelled", done)
 }
 
 // The cadence must be anchored to the wall clock, not to when the last cycle
@@ -841,7 +827,7 @@ func TestASlowModelHoldsTheNextModelBackRatherThanRacingIt(t *testing.T) {
 
 	done := make(chan struct{})
 	go func() { defer close(done); s.RunCycle(context.Background()) }()
-	waitFor(t, func() bool { return prober.running.Load() == 1 })
+	waitForRequest(t, prober)
 
 	// mimo-v2.6-pro must NOT have gone out beside the stalled mimo-v2.6-flash.
 	time.Sleep(50 * time.Millisecond)

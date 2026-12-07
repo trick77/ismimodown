@@ -53,6 +53,10 @@ export default defineConfig({
     environment: "jsdom",
     globals: true,
     setupFiles: ["./src/test/setup.ts"],
+    // Hang guards. testTimeout stays above asyncUtilTimeout (setup.ts), so a
+    // wait that never ends fails with its own message.
+    testTimeout: 60_000,
+    hookTimeout: 60_000,
     coverage: {
       provider: "v8",
       // lcov feeds ship's UI floor and patch gate, text-summary is for

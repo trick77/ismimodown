@@ -5,6 +5,8 @@ import (
 	"net"
 	"testing"
 	"time"
+
+	"github.com/trick77/ship/kit/waittest"
 )
 
 // listenerAcceptingAfter opens a real local listener that completes the TCP
@@ -49,7 +51,9 @@ func TestPingMeasuresASuccessfulHandshake(t *testing.T) {
 	addr, stop := listenerAcceptingAfter(t, 0)
 	defer stop()
 
-	res := pingerTo(5*time.Second, addr).Ping(context.Background(), TargetMimoSGP, "localhost")
+	begin := time.Now()
+	res := pingerTo(waittest.HangGuard, addr).Ping(context.Background(), TargetMimoSGP, "localhost")
+	total := msSince(begin)
 
 	if !res.OK {
 		t.Fatalf("expected OK, got class=%s detail=%s", res.ErrorClass, res.ErrorDetail)
@@ -60,8 +64,8 @@ func TestPingMeasuresASuccessfulHandshake(t *testing.T) {
 	if res.ConnectMs < 0 {
 		t.Errorf("connect_ms = %v, must not be negative", res.ConnectMs)
 	}
-	if res.ConnectMs > 2000 {
-		t.Errorf("connect_ms = %v, implausible for a loopback handshake", res.ConnectMs)
+	if res.ConnectMs > total {
+		t.Errorf("connect_ms = %v, more than the whole ping took (%v ms)", res.ConnectMs, total)
 	}
 	if res.ErrorClass != "" {
 		t.Errorf("a successful ping must carry no error class, got %q", res.ErrorClass)
@@ -74,7 +78,9 @@ func TestPingSeparatesDNSFromConnect(t *testing.T) {
 	addr, stop := listenerAcceptingAfter(t, 0)
 	defer stop()
 
-	res := pingerTo(5*time.Second, addr).Ping(context.Background(), TargetRefSGP, "localhost")
+	begin := time.Now()
+	res := pingerTo(waittest.HangGuard, addr).Ping(context.Background(), TargetRefSGP, "localhost")
+	total := msSince(begin)
 
 	if !res.OK {
 		t.Fatalf("expected OK, got %s", res.ErrorClass)
@@ -82,10 +88,11 @@ func TestPingSeparatesDNSFromConnect(t *testing.T) {
 	if res.DNSMs < 0 {
 		t.Errorf("dns_ms = %v, must not be negative", res.DNSMs)
 	}
-	// Loopback resolution is fast; the point is that it is measured at all and
-	// is not silently folded into connect_ms.
-	if res.DNSMs > 2000 {
-		t.Errorf("dns_ms = %v, implausible for localhost", res.DNSMs)
+	// The lookup and the handshake run one after the other: if either were folded
+	// into the other, the two would add up to more than the whole ping.
+	if res.DNSMs+res.ConnectMs > total {
+		t.Errorf("dns_ms + connect_ms = %v + %v, more than the whole ping took (%v ms)",
+			res.DNSMs, res.ConnectMs, total)
 	}
 }
 
@@ -224,7 +231,7 @@ func TestPingTriesEveryResolvedAddress(t *testing.T) {
 	dead.Close()
 
 	var attempts []string
-	p := NewPinger(5 * time.Second)
+	p := NewPinger(waittest.HangGuard)
 	p.resolver = net.DefaultResolver
 	p.lookup = func(context.Context, string) ([]net.IP, error) {
 		return []net.IP{net.IPv4(127, 0, 0, 1), net.IPv4(127, 0, 0, 1)}, nil
@@ -232,6 +239,7 @@ func TestPingTriesEveryResolvedAddress(t *testing.T) {
 	// Two "addresses": the first refuses, the second answers.
 	targets := []string{badAddr, good}
 	idx := 0
+	var failed time.Duration // spent in the refused attempt
 	p.dial = func(ctx context.Context, network, _ string) (net.Conn, error) {
 		if idx >= len(targets) {
 			t.Fatalf("dialled more times (%d) than there were addresses", idx+1)
@@ -239,10 +247,17 @@ func TestPingTriesEveryResolvedAddress(t *testing.T) {
 		target := targets[idx]
 		idx++
 		attempts = append(attempts, target)
+		if target == badAddr {
+			begin := time.Now()
+			defer func() { failed = time.Since(begin) }()
+			time.Sleep(50 * time.Millisecond)
+		}
 		return (&net.Dialer{}).DialContext(ctx, network, target)
 	}
 
+	begin := time.Now()
 	res := p.Ping(context.Background(), TargetMimoSGP, "localhost")
+	total := time.Since(begin)
 
 	if !res.OK {
 		t.Fatalf("expected the second address to succeed, got class=%s detail=%s",
@@ -254,8 +269,9 @@ func TestPingTriesEveryResolvedAddress(t *testing.T) {
 	}
 	// connect_ms must be the SUCCESSFUL handshake alone — folding in the failed
 	// attempt before it would masquerade as edge latency.
-	if res.ConnectMs > 2000 {
-		t.Errorf("connect_ms = %v; it must time the successful handshake only", res.ConnectMs)
+	if limit := float64((total - failed).Nanoseconds()) / 1e6; res.ConnectMs > limit {
+		t.Errorf("connect_ms = %v, want at most %v; it must time the successful handshake only",
+			res.ConnectMs, limit)
 	}
 }
 
@@ -270,7 +286,7 @@ func TestPingDialsIPv4Only(t *testing.T) {
 	defer stop()
 
 	var networks []string
-	p := NewPinger(5 * time.Second)
+	p := NewPinger(waittest.HangGuard)
 	p.dial = func(ctx context.Context, network, _ string) (net.Conn, error) {
 		networks = append(networks, network)
 		return (&net.Dialer{}).DialContext(ctx, network, addr)

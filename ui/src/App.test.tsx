@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App, { STREAM_OPEN_DELAY_MS } from "./App";
@@ -542,7 +542,9 @@ describe("App", () => {
     // one. The dashboard still loads, and the interval still covers the
     // cadence, so nothing a reader can see depends on this delay.
     it("does not open the event stream while a crawler would still be looking", async () => {
-      vi.useFakeTimers({ shouldAdvanceTime: true });
+      // No shouldAdvanceTime: the clock moves only below, so a slow runner
+      // cannot use up the delay and no slack is needed. waitFor would hang here.
+      vi.useFakeTimers();
       const fetchMock = mockFetch();
       vi.stubGlobal("fetch", fetchMock);
       render(<App />);
@@ -552,21 +554,16 @@ describe("App", () => {
           .length;
 
       // The page is up — the dashboard was fetched — and no stream with it.
-      await waitFor(() =>
-        expect(
-          fetchMock.mock.calls.filter((c) =>
-            String(c[0]).includes("/api/dashboard"),
-          ).length,
-        ).toBeGreaterThan(0),
-      );
-      // Ten seconds of slack, not one: `shouldAdvanceTime` means the waitFor
-      // above burns fake clock at real-time rate, and a loaded runner would eat
-      // a one-second margin.
-      await vi.advanceTimersByTimeAsync(STREAM_OPEN_DELAY_MS - 10000);
+      expect(
+        fetchMock.mock.calls.filter((c) =>
+          String(c[0]).includes("/api/dashboard"),
+        ).length,
+      ).toBeGreaterThan(0);
+      await act(() => vi.advanceTimersByTimeAsync(STREAM_OPEN_DELAY_MS - 1));
       expect(opens()).toBe(0);
 
-      await vi.advanceTimersByTimeAsync(10000);
-      await waitFor(() => expect(opens()).toBe(1));
+      await act(() => vi.advanceTimersByTimeAsync(1));
+      expect(opens()).toBe(1);
     });
 
     // The broker replays nothing, so a cycle that completed during the wait is
@@ -589,7 +586,9 @@ describe("App", () => {
     });
 
     it("reopens the event stream after it drops", async () => {
-      vi.useFakeTimers({ shouldAdvanceTime: true });
+      // No shouldAdvanceTime: a slow runner must not move the clock into the
+      // next retry.
+      vi.useFakeTimers();
       const fetchMock = mockFetch({ eventsStatus: 503 });
       vi.stubGlobal("fetch", fetchMock);
       render(<App />);
@@ -598,13 +597,13 @@ describe("App", () => {
         fetchMock.mock.calls.filter((c) => String(c[0]).includes("/api/events"))
           .length;
 
-      await vi.advanceTimersByTimeAsync(STREAM_OPEN_DELAY_MS);
-      await waitFor(() => expect(opens()).toBe(1));
+      await act(() => vi.advanceTimersByTimeAsync(STREAM_OPEN_DELAY_MS));
+      expect(opens()).toBe(1);
       // The backoff doubles: first retry at 1s, the next 2s after that. Asserted
       // as two separate advances so a constant-delay retry loop fails here.
-      await vi.advanceTimersByTimeAsync(1000);
+      await act(() => vi.advanceTimersByTimeAsync(1000));
       expect(opens()).toBe(2);
-      await vi.advanceTimersByTimeAsync(2000);
+      await act(() => vi.advanceTimersByTimeAsync(2000));
       expect(opens()).toBe(3);
     });
 
@@ -613,7 +612,9 @@ describe("App", () => {
     // client at one reconnect per second for as long as the tab is open —
     // invisible on screen, obvious in the server's access log.
     it("backs off even when the stream closes cleanly on open", async () => {
-      vi.useFakeTimers({ shouldAdvanceTime: true });
+      // No shouldAdvanceTime: a slow runner must not move the clock into the
+      // next retry.
+      vi.useFakeTimers();
       const fetchMock = mockFetch({ eventsCloseImmediately: true });
       vi.stubGlobal("fetch", fetchMock);
       render(<App />);
@@ -622,15 +623,15 @@ describe("App", () => {
         fetchMock.mock.calls.filter((c) => String(c[0]).includes("/api/events"))
           .length;
 
-      await vi.advanceTimersByTimeAsync(STREAM_OPEN_DELAY_MS);
-      await waitFor(() => expect(opens()).toBe(1));
-      await vi.advanceTimersByTimeAsync(1000);
+      await act(() => vi.advanceTimersByTimeAsync(STREAM_OPEN_DELAY_MS));
+      expect(opens()).toBe(1);
+      await act(() => vi.advanceTimersByTimeAsync(1000));
       expect(opens()).toBe(2);
       // The doubling has to survive a resolving stream too: a second 1s wait
       // must NOT produce a third open.
-      await vi.advanceTimersByTimeAsync(1000);
+      await act(() => vi.advanceTimersByTimeAsync(1000));
       expect(opens()).toBe(2);
-      await vi.advanceTimersByTimeAsync(1000);
+      await act(() => vi.advanceTimersByTimeAsync(1000));
       expect(opens()).toBe(3);
     });
 
