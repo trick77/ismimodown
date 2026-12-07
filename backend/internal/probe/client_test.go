@@ -11,53 +11,60 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 	"unicode/utf8"
 )
 
-// testConfig is a fast ladder so timeout tests finish in milliseconds while
-// keeping the ORDERING the production ladder has.
+// testConfig is a ladder no test reaches by being slow: every layer is far
+// above what a loaded machine costs. A test of one layer lowers that layer alone.
 func testConfig(base string) Config {
 	return Config{
 		BaseURL:       base,
 		APIKey:        "tp-test",
 		UserAgent:     "opencode/test",
 		SystemPrompt:  "You are a helpful assistant.",
-		DialTimeout:   2 * time.Second,
-		HeaderTimeout: 500 * time.Millisecond,
-		TTFTTimeout:   700 * time.Millisecond,
-		IdleTimeout:   400 * time.Millisecond,
-		Timeout:       3 * time.Second,
+		DialTimeout:   10 * time.Second,
+		HeaderTimeout: 20 * time.Second,
+		TTFTTimeout:   30 * time.Second,
+		IdleTimeout:   20 * time.Second,
+		Timeout:       60 * time.Second,
 	}
 }
 
-// sseServer emits chunks at the given inter-chunk delays, so ttft_ms and
-// itl_p50_ms can be asserted against a stream of known construction.
-func sseServer(t *testing.T, ttft time.Duration, gaps []time.Duration, tokens []string) *httptest.Server {
+// heldServer runs begin for a request and then goes silent until the test ends,
+// so only the client can end the run.
+func heldServer(t *testing.T, begin func(w http.ResponseWriter)) *httptest.Server {
 	t.Helper()
-	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "text/event-stream")
-		w.WriteHeader(http.StatusOK)
-		flusher := w.(http.Flusher)
-
-		time.Sleep(ttft)
-		// MiMo opens with an empty-content role chunk; reproduce it so the
-		// ttft_ms / ttfat_ms split is exercised as it is in production.
-		fmt.Fprintf(w, "data: %s\n\n", chunkJSON("", "assistant"))
-		flusher.Flush()
-
-		for i, tok := range tokens {
-			if i < len(gaps) {
-				time.Sleep(gaps[i])
-			}
-			fmt.Fprintf(w, "data: %s\n\n", chunkJSON(tok, ""))
-			flusher.Flush()
-		}
-		fmt.Fprintf(w, "data: %s\n\n", finishJSON("stop"))
-		fmt.Fprintf(w, "data: %s\n\n", usageJSON(len(tokens)))
-		fmt.Fprint(w, "data: [DONE]\n\n")
-		flusher.Flush()
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		begin(w)
+		<-release
 	}))
+	t.Cleanup(func() {
+		close(release)
+		srv.Close()
+	})
+	return srv
+}
+
+// writeStream emits chunks at the given inter-chunk delays, so ttft_ms and
+// itl_p50_ms can be asserted against a stream of known construction.
+func writeStream(w io.Writer, ttft time.Duration, gaps []time.Duration, tokens []string) {
+	time.Sleep(ttft)
+	// MiMo opens with an empty-content role chunk; reproduce it so the
+	// ttft_ms / ttfat_ms split is exercised as it is in production.
+	fmt.Fprintf(w, "data: %s\n\n", chunkJSON("", "assistant"))
+
+	for i, tok := range tokens {
+		if i < len(gaps) {
+			time.Sleep(gaps[i])
+		}
+		fmt.Fprintf(w, "data: %s\n\n", chunkJSON(tok, ""))
+	}
+	fmt.Fprintf(w, "data: %s\n\n", finishJSON("stop"))
+	fmt.Fprintf(w, "data: %s\n\n", usageJSON(len(tokens)))
+	fmt.Fprint(w, "data: [DONE]\n\n")
 }
 
 func chunkJSON(content, role string) string {
@@ -181,43 +188,47 @@ func TestRequestShapeIsWhatMimoNeeds(t *testing.T) {
 }
 
 // The timings must come out exactly as the stream was constructed, or every
-// published number is unfounded.
+// published number is unfounded. Fake time, so they can be asserted exactly.
 func TestTimingsMatchTheConstructedStream(t *testing.T) {
-	gaps := []time.Duration{
-		40 * time.Millisecond, 40 * time.Millisecond, 40 * time.Millisecond,
-		120 * time.Millisecond, 40 * time.Millisecond,
-	}
-	srv := sseServer(t, 200*time.Millisecond, gaps,
-		[]string{"The", " capital", " is", " Paris", ".", " Truly."})
-	defer srv.Close()
+	synctest.Test(t, testTimingsMatchTheConstructedStream)
+}
 
-	c := NewClient(testConfig(srv.URL))
-	res, err := c.Run(context.Background(), Request{
-		ModelID: "mimo-v2.6-flash", Prompt: "q", MaxTokens: 150,
-	})
-	if err != nil {
-		t.Fatalf("Run: %v", err)
+func testTimingsMatchTheConstructedStream(t *testing.T) {
+	gaps := []time.Duration{
+		50 * time.Millisecond, 40 * time.Millisecond, 40 * time.Millisecond,
+		40 * time.Millisecond, 120 * time.Millisecond, 40 * time.Millisecond,
 	}
+	pr, pw := io.Pipe()
+	defer pr.Close()
+	go func() {
+		defer pw.Close()
+		writeStream(pw, 200*time.Millisecond, gaps,
+			[]string{"The", " capital", " is", " Paris", ".", " Truly."})
+	}()
+
+	ctx, cancel := context.WithCancelCause(t.Context())
+	defer cancel(nil)
+	var res InferResult
+	NewClient(testConfig("")).readStream(ctx, cancel, pr, time.Now(), &res)
 	if !res.OK {
 		t.Fatalf("not OK: class=%s detail=%s", res.ErrorClass, res.ErrorDetail)
 	}
 
-	// ttft_ms is the first chunk with ANY delta — the empty-content role chunk
-	// at 200ms. Generous upper bound: CI machines are not real-time.
-	if res.TTFTMs < 190 || res.TTFTMs > 400 {
-		t.Errorf("ttft_ms = %.1f, want ~200", res.TTFTMs)
+	// ttft_ms is the first chunk with ANY delta: the empty-content role chunk.
+	if res.TTFTMs != 200 {
+		t.Errorf("ttft_ms = %v, want 200", res.TTFTMs)
 	}
 	// ttfat_ms is the first chunk with actual CONTENT, one gap later.
-	if res.TTFATMs <= res.TTFTMs {
-		t.Errorf("ttfat_ms (%.1f) must be after ttft_ms (%.1f)", res.TTFATMs, res.TTFTMs)
+	if res.TTFATMs != 250 {
+		t.Errorf("ttfat_ms = %v, want 250", res.TTFATMs)
 	}
-	// Five content gaps of 40,40,40,120,40 -> median 40.
-	if res.ITLP50Ms < 30 || res.ITLP50Ms > 80 {
-		t.Errorf("itl_p50_ms = %.1f, want ~40", res.ITLP50Ms)
+	// The gap before the first content does not count: 40,40,40,120,40.
+	if res.ITLP50Ms != 40 {
+		t.Errorf("itl_p50_ms = %v, want 40", res.ITLP50Ms)
 	}
 	// p95 must be pulled up by the single 120ms outlier that the median ignores.
-	if res.ITLP95Ms < res.ITLP50Ms {
-		t.Errorf("itl_p95 (%.1f) must be >= itl_p50 (%.1f)", res.ITLP95Ms, res.ITLP50Ms)
+	if res.ITLP95Ms != 120 {
+		t.Errorf("itl_p95_ms = %v, want 120", res.ITLP95Ms)
 	}
 	if res.Content != "The capital is Paris. Truly." {
 		t.Errorf("content = %q", res.Content)
@@ -231,9 +242,35 @@ func TestTimingsMatchTheConstructedStream(t *testing.T) {
 	if res.Usage.CompletionTokenDetails.ReasoningTokens != 0 {
 		t.Error("reasoning_tokens must be 0 — the hard gate that thinking is off")
 	}
-	// httptrace must report a real connection, not zeros from a reused one.
-	if res.ConnectMs <= 0 {
-		t.Error("connect_ms must be non-zero; DisableKeepAlives guarantees a fresh conn")
+}
+
+// What only a whole run shows: the clock starts before the request goes out, so
+// the wait for headers is part of ttft_ms, and every run opens its own connection.
+func TestRunTimesFromTheRequestOnAFreshConnection(t *testing.T) {
+	const wait = 50 * time.Millisecond
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		writeStream(w, wait, nil, []string{"Paris"}) // headers leave with the first chunk
+	}))
+	defer srv.Close()
+
+	c := NewClient(testConfig(srv.URL))
+	for range 2 {
+		res, err := c.Run(context.Background(), Request{ModelID: "m", Prompt: "q", MaxTokens: 150})
+		if err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+		if !res.OK {
+			t.Fatalf("not OK: class=%s detail=%s", res.ErrorClass, res.ErrorDetail)
+		}
+		// Lower bounds only: a slow machine can but lengthen either.
+		if want := float64(wait.Milliseconds()); res.TTFTMs < want {
+			t.Errorf("ttft_ms = %v, want at least %v", res.TTFTMs, want)
+		}
+		// httptrace must report a real connection, not zeros from a reused one.
+		if res.ConnectMs <= 0 {
+			t.Error("connect_ms must be non-zero; DisableKeepAlives guarantees a fresh conn")
+		}
 	}
 }
 
@@ -241,12 +278,11 @@ func TestTimingsMatchTheConstructedStream(t *testing.T) {
 // four situations are DIFFERENT findings, so each must produce its own class.
 func TestTimeoutLadderClassifiesEachLayer(t *testing.T) {
 	t.Run("headers never sent -> header_timeout", func(t *testing.T) {
-		srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {
-			time.Sleep(900 * time.Millisecond) // past HeaderTimeout (500ms), under Timeout
-		}))
-		defer srv.Close()
+		srv := heldServer(t, func(http.ResponseWriter) {})
 
-		res, err := NewClient(testConfig(srv.URL)).Run(context.Background(), Request{
+		cfg := testConfig(srv.URL)
+		cfg.HeaderTimeout = 300 * time.Millisecond
+		res, err := NewClient(cfg).Run(context.Background(), Request{
 			ModelID: "m", Prompt: "q", MaxTokens: 150,
 		})
 		if err != nil {
@@ -261,15 +297,15 @@ func TestTimeoutLadderClassifiesEachLayer(t *testing.T) {
 	})
 
 	t.Run("headers then no token -> ttft_timeout", func(t *testing.T) {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		srv := heldServer(t, func(w http.ResponseWriter) {
 			w.Header().Set("Content-Type", "text/event-stream")
 			w.WriteHeader(http.StatusOK)
 			w.(http.Flusher).Flush()
-			time.Sleep(1100 * time.Millisecond) // past TTFTTimeout (700ms)
-		}))
-		defer srv.Close()
+		})
 
-		res, err := NewClient(testConfig(srv.URL)).Run(context.Background(), Request{
+		cfg := testConfig(srv.URL)
+		cfg.TTFTTimeout = 300 * time.Millisecond
+		res, err := NewClient(cfg).Run(context.Background(), Request{
 			ModelID: "m", Prompt: "q", MaxTokens: 150,
 		})
 		if err != nil {
@@ -281,7 +317,7 @@ func TestTimeoutLadderClassifiesEachLayer(t *testing.T) {
 	})
 
 	t.Run("chunks then silence -> stalled", func(t *testing.T) {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		srv := heldServer(t, func(w http.ResponseWriter) {
 			w.Header().Set("Content-Type", "text/event-stream")
 			w.WriteHeader(http.StatusOK)
 			f := w.(http.Flusher)
@@ -290,11 +326,11 @@ func TestTimeoutLadderClassifiesEachLayer(t *testing.T) {
 				f.Flush()
 				time.Sleep(30 * time.Millisecond)
 			}
-			time.Sleep(800 * time.Millisecond) // past IdleTimeout (400ms)
-		}))
-		defer srv.Close()
+		})
 
-		res, err := NewClient(testConfig(srv.URL)).Run(context.Background(), Request{
+		cfg := testConfig(srv.URL)
+		cfg.IdleTimeout = 300 * time.Millisecond
+		res, err := NewClient(cfg).Run(context.Background(), Request{
 			ModelID: "m", Prompt: "q", MaxTokens: 150,
 		})
 		if err != nil {
@@ -330,8 +366,6 @@ func TestTimeoutLadderClassifiesEachLayer(t *testing.T) {
 
 		cfg.BaseURL = srv.URL
 		cfg.Timeout = 600 * time.Millisecond
-		cfg.TTFTTimeout = 400 * time.Millisecond
-		cfg.IdleTimeout = 300 * time.Millisecond
 		res, err := NewClient(cfg).Run(context.Background(), Request{
 			ModelID: "m", Prompt: "q", MaxTokens: 150,
 		})
@@ -344,20 +378,47 @@ func TestTimeoutLadderClassifiesEachLayer(t *testing.T) {
 	})
 }
 
+// A stream that keeps flowing outlives both watchdogs: the first delta stops the
+// TTFT one, every delta restarts the idle one. Fake time, so the margins between
+// the layers hold on any machine.
+func TestAFlowingStreamOutlivesBothWatchdogs(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cfg := testConfig("")
+		pr, pw := io.Pipe()
+		defer pr.Close()
+		go func() {
+			defer pw.Close()
+			for range 5 { // together far past TTFTTimeout and IdleTimeout
+				time.Sleep(cfg.IdleTimeout - time.Second)
+				fmt.Fprintf(pw, "data: %s\n\n", chunkJSON("tok", ""))
+			}
+			fmt.Fprint(pw, "data: [DONE]\n\n")
+		}()
+
+		ctx, cancel := context.WithCancelCause(t.Context())
+		defer cancel(nil)
+		var res InferResult
+		NewClient(cfg).readStream(ctx, cancel, pr, time.Now(), &res)
+
+		if !res.OK {
+			t.Errorf("class = %q (%s), want a clean run", res.ErrorClass, res.ErrorDetail)
+		}
+	})
+}
+
 // A failure is a recorded sample, never a dropped one — and it must carry how
 // far it got, or a partial failure is indistinguishable from an instant one.
 func TestFailedRunIsStillARecordedSample(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	srv := heldServer(t, func(w http.ResponseWriter) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.WriteHeader(http.StatusOK)
-		f := w.(http.Flusher)
 		fmt.Fprintf(w, "data: %s\n\n", chunkJSON("tok", ""))
-		f.Flush()
-		time.Sleep(800 * time.Millisecond)
-	}))
-	defer srv.Close()
+		w.(http.Flusher).Flush()
+	})
 
-	res, err := NewClient(testConfig(srv.URL)).Run(context.Background(), Request{
+	cfg := testConfig(srv.URL)
+	cfg.IdleTimeout = 300 * time.Millisecond
+	res, err := NewClient(cfg).Run(context.Background(), Request{
 		ModelID: "mimo-v2.6-flash", Prompt: "q", MaxTokens: 150,
 	})
 	if err != nil {
@@ -591,7 +652,10 @@ func TestErrorObjectInsideAStreamIsKept(t *testing.T) {
 // collected, and dropping them once the stream proves real is what keeps a
 // normal run's error_detail empty.
 func TestHealthyStreamKeepsNoEvidence(t *testing.T) {
-	srv := sseServer(t, 5*time.Millisecond, nil, []string{"Pa", "ris"})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		writeStream(w, 0, nil, []string{"Pa", "ris"})
+	}))
 	defer srv.Close()
 
 	res, _ := NewClient(testConfig(srv.URL)).Run(context.Background(), Request{
@@ -662,16 +726,10 @@ func TestTruncatedStreamIsNotSuccess(t *testing.T) {
 
 // Shutdown is not a fault and must never be counted against availability.
 func TestCancellationIsNotAFault(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) {
-		time.Sleep(700 * time.Millisecond)
-	}))
-	defer srv.Close()
-
 	ctx, cancel := context.WithCancel(context.Background())
-	go func() {
-		time.Sleep(50 * time.Millisecond)
-		cancel()
-	}()
+	defer cancel()
+	// Cancelled once the request is in flight, waiting for headers.
+	srv := heldServer(t, func(http.ResponseWriter) { cancel() })
 
 	res, err := NewClient(testConfig(srv.URL)).Run(ctx, Request{
 		ModelID: "m", Prompt: "q", MaxTokens: 150,

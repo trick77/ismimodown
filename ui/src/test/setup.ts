@@ -1,6 +1,10 @@
 import "@testing-library/jest-dom/vitest";
-import { cleanup } from "@testing-library/react";
+import { cleanup, configure } from "@testing-library/react";
 import { afterEach, vi } from "vitest";
+
+// A hang guard, not an expectation: findBy*/waitFor return once the state is
+// reached, and the default 1 s goes red on a loaded machine.
+configure({ asyncUtilTimeout: 30_000 });
 
 // Testing Library only auto-cleans when Vitest globals are enabled, and this
 // project imports describe/it/expect explicitly. Without this, renders from one

@@ -9,6 +9,7 @@ import (
 	"github.com/trick77/ismimodown/internal/probe"
 	"github.com/trick77/ismimodown/internal/samples"
 	"github.com/trick77/ismimodown/internal/store"
+	"github.com/trick77/ship/kit/waittest"
 )
 
 func newTestStore(t *testing.T) *samples.Store {
@@ -106,23 +107,11 @@ func TestRunSweepsImmediatelyThenStops(t *testing.T) {
 	done := make(chan struct{})
 	go func() { defer close(done); sw.Run(ctx) }()
 
-	// Give the startup sweep a moment, then stop.
-	deadline := time.Now().Add(3 * time.Second)
-	for {
-		n, _ := s.CountCycles(context.Background())
-		if n == 0 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the startup sweep never ran; a daily-restarting process would never prune")
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+	waittest.For(t, "the startup sweep to prune", func() bool {
+		n, err := s.CountCycles(context.Background())
+		return err == nil && n == 0
+	})
 
 	cancel()
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("Run did not stop after its context was cancelled")
-	}
+	waittest.Done(t, "Run to stop after its context was cancelled", done)
 }
