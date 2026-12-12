@@ -197,10 +197,15 @@ describe("App", () => {
     );
     render(<App />);
 
-    const whole = (await screen.findByText("The whole wait")).closest(
-      "section",
+    // The panel's frame is on the page before the fetch lands, empty state and
+    // all, so finding its heading proves nothing: wait for the chart to replace
+    // the empty state.
+    const whole = screen
+      .getByText("The whole wait")
+      .closest("section") as HTMLElement;
+    await waitFor(() =>
+      expect(whole).not.toHaveTextContent(/Not enough data yet/),
     );
-    expect(whole).not.toHaveTextContent(/Not enough data yet/);
     const ttft = screen
       .getByText("Time to first token")
       .closest("section") as HTMLElement;
@@ -282,12 +287,15 @@ describe("App", () => {
 
     // Both models' rows inside the table, not just the group that happened to
     // come first. Scoped to the card, because the model ids appear in the
-    // cards above it too.
-    const table = (await screen.findByText("Raw cycles")).closest(
-      "section",
-    ) as HTMLElement;
-    expect(table).toHaveTextContent("916 ms");
-    expect(table).toHaveTextContent("242 ms");
+    // cards above it too. The card is on the page before the fetch lands, so
+    // its heading is no sign the rows are: wait on the rows themselves.
+    const table = screen
+      .getByText("Raw cycles")
+      .closest("section") as HTMLElement;
+    await waitFor(() => {
+      expect(table).toHaveTextContent("916 ms");
+      expect(table).toHaveTextContent("242 ms");
+    });
   });
 
   // The residual must never be called model time anywhere on the page, and the
@@ -298,11 +306,13 @@ describe("App", () => {
   it("says what the residual contains, and never calls it model time", async () => {
     vi.stubGlobal("fetch", mockFetch());
     render(<App />);
-    await waitFor(() =>
-      expect(
-        screen.getByText(/this measurement cannot separate them/i),
-      ).toBeInTheDocument(),
-    );
+    // The caveat is static and on the page before the fetch lands; the copy
+    // that could say "model time" is not. Wait for the data first, or the
+    // absence below is checked on a page that could not have failed it.
+    await screen.findByTestId("model-card-mimo-v2.6-flash");
+    expect(
+      screen.getByText(/this measurement cannot separate them/i),
+    ).toBeInTheDocument();
     expect(screen.queryByText(/model time/i)).toBeNull();
   });
 
