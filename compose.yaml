@@ -167,6 +167,8 @@ services:
       # Order matters: hsts first, so the header is attached whatever the
       # encoding negotiation does.
       traefik.http.routers.ismimodown.middlewares: ismimodown-hsts@docker,ismimodown-compress@docker
+      com.centurylinklabs.watchtower.enable: "false"
+      ship.deploy: "true"
 
       # www exists only to send people to the apex. Someone will type it, and a
       # hostname that resolves to nothing looks like the outage this site is
