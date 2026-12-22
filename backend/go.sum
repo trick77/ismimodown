@@ -4,8 +4,8 @@ github.com/ncruces/go-sqlite3-wasm/v6 v6.8.35500 h1:3OpU6umShLMvdcUlk5sCNDgr/Lb0
 github.com/ncruces/go-sqlite3-wasm/v6 v6.8.35500/go.mod h1:ySwmykj2X2GTpBQBV7pBassZ3XnwOX/Jqi8xSvGgVWQ=
 github.com/ncruces/julianday v1.0.0 h1:fH0OKwa7NWvniGQtxdJRxAgkBMolni2BjDHaWTxqt7M=
 github.com/ncruces/julianday v1.0.0/go.mod h1:Dusn2KvZrrovOMJuOt0TNXL6tB7U2E8kvza5fFc9G7g=
-github.com/trick77/ship/kit v0.25.0 h1:ntAPLZklJpJcAtwPakIdycoZvAGRHALiE9nIcV27ZgM=
-github.com/trick77/ship/kit v0.25.0/go.mod h1:cE+kQhN2nb5j2ML174YKdGrC41M2GxnILzQLqFupsHE=
+github.com/trick77/ship/kit v0.26.0 h1:4VCdINPDsL8il/b38q56R0mTkP89jX4Ek0H9ZN4i3D0=
+github.com/trick77/ship/kit v0.26.0/go.mod h1:cE+kQhN2nb5j2ML174YKdGrC41M2GxnILzQLqFupsHE=
 github.com/trick77/toolkit v0.18.0 h1:oGytx2f5nWn/VkloP+BVaLXutnY1mQAm7C+ARV5VePM=
 github.com/trick77/toolkit v0.18.0/go.mod h1:8SaMwMh6T/M9QPsK9OzBWA2p87eYqRrm6TG3nUdasFI=
 golang.org/x/sys v0.51.0 h1:GiQbI5SIsPK6ijvHbEJTccHfVpu1NeUOzk2I0ojkU/s=
