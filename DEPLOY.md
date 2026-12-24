@@ -182,8 +182,8 @@ The line to look for:
 
 ```sh
 docker compose logs ismimodown | grep 'banned caller'
-# {"level":"WARN","msg":"banned caller for exploit path","client":"165.245.182.166",
-#  "path":"/wp-login.php","ban":"new","until":"2026-08-09T10:00:36Z"}
+# {…,"log.level":"warn","message":"banned caller for exploit path",…,"client.ip":"165.245.182.166",…,
+#  "labels":{"path":"/wp-login.php","ban":"new","until":"2026-08-09T10:00:36Z"}}
 ```
 
 `ban` is `new` on the first offence and `extended` on a return visit. Repeat
@@ -501,13 +501,13 @@ something is told to read them. Once the certificate is good:
   ```
 
   Match on the JSON field, not on the bare number: `grep 429` also hits a
-  `"dur":"429ms"` and any client address containing `4.29`.
+  `"duration_ms":429` and any client address containing `429`.
 
-  The request log carries `method`, `path`, `status`, `dur` and `client` — and
-  deliberately no user-agent, so nothing in the line says "bingbot". Identify
-  the caller from `client`: reverse-DNS it (`dig -x`, which for a genuine
-  bingbot resolves under `search.msn.com`) or check it against Microsoft's
-  published bingbot ranges. A `429` or `403` against an address that resolves
+  The request log carries `client.ip` and, under `labels`, `method`, `path`,
+  `status`, `duration_ms` and `user_agent`. Anyone can claim to be bingbot in a
+  user-agent, so identify the caller from `client.ip`: reverse-DNS it (`dig -x`,
+  which for a genuine bingbot resolves under `search.msn.com`) or check it
+  against Microsoft's published bingbot ranges. A `429` or `403` against an address that resolves
   that way means `notFoundPenalty` or `banGate` cut the crawler off — see the
   two sections above. The 404 budget is five chargeable misses refilling at one
   per 30s — images and `/.well-known` are free — and it gates *every* subsequent

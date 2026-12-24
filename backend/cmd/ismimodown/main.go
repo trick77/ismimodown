@@ -17,6 +17,7 @@ import (
 	"github.com/trick77/ismimodown/internal/config"
 	"github.com/trick77/ismimodown/internal/httpapi"
 	"github.com/trick77/ismimodown/internal/probe"
+	"github.com/trick77/ismimodown/internal/redact"
 	"github.com/trick77/ismimodown/internal/retention"
 	"github.com/trick77/ismimodown/internal/samples"
 	"github.com/trick77/ismimodown/internal/scheduler"
@@ -54,6 +55,7 @@ func main() {
 		slog.Error("fatal", logging.Err(err))
 		os.Exit(1)
 	}
+	slog.Info("stopped")
 }
 
 // healthcheck probes /readyz over loopback: readiness pings the database, so a
@@ -66,18 +68,33 @@ func healthcheck() int {
 	return httpx.Healthcheck(httpx.LocalURL(addr, "/readyz"))
 }
 
+// setupLogging writes ECS JSON at level, empty being info. The MiMo key is
+// masked by its own shape on top of what kit knows.
+func setupLogging(level string) error {
+	_, err := logging.Setup(logging.Options{
+		Level:    level,
+		LevelVar: "BACKEND_LOG_LEVEL",
+		Format:   logging.ECS,
+		Service:  "ismimodown",
+		Redact:   redact.Key,
+	})
+	return err
+}
+
 func daemon() error {
-	cfg, err := config.Load()
-	if err != nil {
-		// Logging is not configured yet, so this goes out on the default
-		// handler. A config failure must still be legible.
+	// Before the config is read, so that its failure is an ECS line too.
+	if err := setupLogging(""); err != nil {
 		return err
 	}
-	if _, err := logging.Setup(logging.Options{Level: cfg.LogLevel, LevelVar: "BACKEND_LOG_LEVEL"}); err != nil {
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+	if err := setupLogging(cfg.LogLevel); err != nil {
 		return err
 	}
 
-	slog.Info("starting ismimodown",
+	slog.Info("starting",
 		"version", version.String(),
 		"base_url", cfg.BaseURL,
 		"db", cfg.DBPath,
@@ -239,7 +256,7 @@ func daemon() error {
 		}
 	}()
 
-	slog.Info("listening", "addr", cfg.Addr)
+	slog.Info("started", "addr", cfg.Addr)
 	err = httpx.Serve(ctx, srv, 15*time.Second)
 	// A failed listen returns with the signal context still live: stop the
 	// loops too, or wg.Wait never returns.

@@ -28,6 +28,14 @@ func TestKeyIsStrippedWhateverTheHeaderIsCalled(t *testing.T) {
 	}
 }
 
+// Key runs over every logged string, a model's reply included: only the key goes.
+func TestKeyLeavesOrdinaryTextAlone(t *testing.T) {
+	const key = "tp-livebillablekey000000000000000" // ship:allow-secret: a fake key
+	if got, want := Key("Paris? Yes. x-api-key: "+key), "Paris? Yes. x-api-key: [redacted]"; got != want {
+		t.Errorf("Key() = %q, want %q", got, want)
+	}
+}
+
 // The length floor keeps the rule off ordinary prose: "tp-" is a plausible
 // fragment of a word, and a log that redacts its own diagnostics is worse than
 // one that does not redact at all.

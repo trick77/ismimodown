@@ -195,8 +195,8 @@ func TestBanIsLoggedWithKeyAndPath(t *testing.T) {
 	if found["level"] != "WARN" {
 		t.Errorf("level = %v, want WARN", found["level"])
 	}
-	if found["client"] != "9.9.9.9" {
-		t.Errorf("client = %v, want 9.9.9.9", found["client"])
+	if found["ip"] != "9.9.9.9" {
+		t.Errorf("ip = %v, want 9.9.9.9", found["ip"])
 	}
 	if found["path"] != "/wp-admin/install.php" {
 		t.Errorf("path = %v, want the triggering path", found["path"])

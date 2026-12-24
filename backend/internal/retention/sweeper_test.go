@@ -1,8 +1,11 @@
 package retention
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -114,4 +117,26 @@ func TestRunSweepsImmediatelyThenStops(t *testing.T) {
 
 	cancel()
 	waittest.Done(t, "Run to stop after its context was cancelled", done)
+}
+
+// A sweep that keeps failing shows nowhere else until the disk fills.
+func TestAFailedSweepIsLoggedWithItsError(t *testing.T) {
+	db, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatalf("store.Open: %v", err)
+	}
+	db.Close()
+
+	var buf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	New(samples.New(db), time.Hour).SweepOnce(context.Background())
+
+	for _, want := range []string{`"msg":"retention sweep failed"`, `"err":"`, "database is closed"} {
+		if !strings.Contains(buf.String(), want) {
+			t.Errorf("log is missing %q; got %s", want, buf.String())
+		}
+	}
 }

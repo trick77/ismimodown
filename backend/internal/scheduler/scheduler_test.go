@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"errors"
 	"log/slog"
 	"path/filepath"
 	"slices"
@@ -919,5 +920,44 @@ func TestCadenceDoesNotDriftOverManyCycles(t *testing.T) {
 	if drift < -2*time.Second || drift > 2*time.Second {
 		t.Errorf("mean interval %v drifts %v from %v over %d cycles; that is %.0f cycles/day instead of 288",
 			mean, drift, CycleInterval, cycles, 86400/mean.Seconds())
+	}
+}
+
+// A cycle that could not be stored leaves only this line: DEPLOY.md tells the
+// operator to grep for it, and the error says why.
+func TestAFailedSaveIsLoggedWithItsError(t *testing.T) {
+	s, db := newTestScheduler(t, &fakeProber{}, &fakePinger{})
+	notified := false
+	s.deps.OnCycle = func(int64) { notified = true }
+	db.Close()
+	buf := captureLogs(t)
+
+	s.RunCycle(context.Background())
+
+	got := buf.String()
+	for _, want := range []string{`"msg":"persist cycle failed"`, `"err":"`, "database is closed", `"cycle":0`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("log is missing %q; got %s", want, got)
+		}
+	}
+	if notified {
+		t.Error("OnCycle ran for a cycle that was never stored")
+	}
+}
+
+// A request that could not be built measured nothing: no row, one error line.
+func TestARejectedProbeRequestIsLoggedAndNotStored(t *testing.T) {
+	s, _ := newTestScheduler(t, &fakeProber{err: errors.New("no such model")}, &fakePinger{})
+	buf := captureLogs(t)
+
+	if _, ok := s.runProbe(context.Background(), "mimo-v2.6-flash", 1, time.Now()); ok {
+		t.Error("runProbe returned a result for a rejected request")
+	}
+
+	got := buf.String()
+	for _, want := range []string{`"msg":"probe request rejected"`, `"err":"no such model"`, `"model":"mimo-v2.6-flash"`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("log is missing %q; got %s", want, got)
+		}
 	}
 }

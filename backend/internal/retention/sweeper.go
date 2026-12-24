@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/trick77/ismimodown/internal/samples"
+	"github.com/trick77/ship/kit/logging"
 	"github.com/trick77/ship/kit/run"
 )
 
@@ -48,7 +49,7 @@ func (s *Sweeper) SweepOnce(ctx context.Context) {
 	cutoff := s.now().Add(-s.retention)
 	n, err := s.store.Sweep(ctx, cutoff)
 	if err != nil {
-		slog.Error("retention sweep failed", "err", err)
+		slog.Error("retention sweep failed", logging.Err(err))
 		return
 	}
 	if n > 0 {

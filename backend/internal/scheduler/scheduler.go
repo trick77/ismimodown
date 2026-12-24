@@ -15,6 +15,7 @@ import (
 	"github.com/trick77/ismimodown/internal/redact"
 	"github.com/trick77/ismimodown/internal/samples"
 	"github.com/trick77/ismimodown/internal/sched"
+	"github.com/trick77/ship/kit/logging"
 	"github.com/trick77/ship/kit/run"
 )
 
@@ -238,7 +239,7 @@ func (s *Scheduler) logMissedTicks(missed []time.Time) {
 		msg = "wall clock moved past many slots; not an overrun"
 	}
 	slog.Warn(msg,
-		"ticks", len(missed), "models", len(s.deps.Models),
+		"ticks", len(missed), "model_count", len(s.deps.Models),
 		"first", missed[0], "last", missed[len(missed)-1])
 }
 
@@ -414,7 +415,7 @@ func (s *Scheduler) RunCycle(ctx context.Context) {
 
 	cycleID, err := s.deps.Store.Save(ctx, cycle)
 	if err != nil {
-		slog.Error("persist cycle failed", "err", err, "cycle", n)
+		slog.Error("persist cycle failed", logging.Err(err), "cycle", n)
 		return
 	}
 
@@ -456,7 +457,7 @@ func (s *Scheduler) runProbe(
 	if err != nil {
 		// Only a caller bug reaches here — transport failures come back as a
 		// result. Do not store it: an unbuildable request measured nothing.
-		slog.Error("probe request rejected", "err", err, "model", model)
+		slog.Error("probe request rejected", logging.Err(err), "model", model)
 		return probe.InferResult{}, false
 	}
 
@@ -493,7 +494,7 @@ func (s *Scheduler) runProbe(
 // which is the first place an operator looks and the only place available
 // without sqlite3 on the volume.
 //
-// The level carries the verdict, so `level=WARN` alone finds the bad runs
+// The level carries the verdict, so `"log.level":"warn"` alone finds the bad runs
 // without knowing which fields to read. error_class and error_detail are
 // attached only when there is one: a healthy line should not carry two empty
 // strings, and a reader scanning for the failure should not have to skip them.
