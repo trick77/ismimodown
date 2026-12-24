@@ -169,7 +169,7 @@ func (s *Store) makeRoom(now time.Time) {
 		s.lastEvictionLog = now
 		slog.Warn("ban store full, evicting oldest entry",
 			"max", s.max,
-			"ip", oldestKey,
+			"ip_key", oldestKey,
 		)
 	}
 }
