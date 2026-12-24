@@ -356,7 +356,7 @@ func banGate(store *ban.Store, next http.Handler) http.Handler {
 			if exploit {
 				_, shouldLog := store.Ban(key)
 				if shouldLog {
-					logBan(key, r.URL.Path, "extended", store)
+					logBan(clientIP(r), key, r.URL.Path, "extended", store)
 				}
 			}
 			w.WriteHeader(http.StatusForbidden)
@@ -366,7 +366,7 @@ func banGate(store *ban.Store, next http.Handler) http.Handler {
 		if exploit {
 			_, shouldLog := store.Ban(key)
 			if shouldLog {
-				logBan(key, r.URL.Path, "new", store)
+				logBan(clientIP(r), key, r.URL.Path, "new", store)
 			}
 			w.WriteHeader(http.StatusForbidden)
 			return
@@ -387,9 +387,10 @@ func banGate(store *ban.Store, next http.Handler) http.Handler {
 // Rate-limited by the store, not here: see ban.Store.Ban. The request logger
 // records every 403 regardless, so nothing is lost when a line is suppressed —
 // only the repetition, which is why the throttle can afford to be coarse.
-func logBan(key, path, kind string, store *ban.Store) {
+func logBan(ip, key, path, kind string, store *ban.Store) {
 	attrs := []any{
-		"ip", key,
+		"ip", ip,
+		"ip_key", key,
 		"path", path,
 		"ban", kind,
 	}
@@ -418,7 +419,7 @@ func writeTooManyRequests(w http.ResponseWriter, r *http.Request, retryAfter tim
 	_, _ = w.Write([]byte("too many requests\n"))
 }
 
-// accessLog is kit's access log with this site's caller key.
+// accessLog is kit's access log with this site's caller address and key.
 //
 // Probes are skipped (kit's default): the healthcheck hits /readyz every 60s
 // and would otherwise be most of the log volume on an idle server. Kit logs
@@ -427,17 +428,15 @@ func writeTooManyRequests(w http.ResponseWriter, r *http.Request, retryAfter tim
 // crawler from a scanner in it. Each response carries the line's request id in
 // X-Request-Id.
 //
-// The caller is clientKey — the limiters' OWN bucket key, not kit's default.
-// Three things follow from that:
+// The caller is on the line twice:
 //
-//   - Behind Traefik, RemoteAddr is the proxy. The key reads the LAST
-//     X-Forwarded-For entry, the one the nearest trusted proxy appended, rather
-//     than the caller-supplied first entry anyone can invent.
-//   - IPv6 is already collapsed to its /64, so the log records the block rather
-//     than the address. Rotating the low 64 bits is free, so the /64 is the
-//     identity that means anything anyway.
-//   - A 429 line and the bucket that produced it name the same thing, which is
-//     the only question a burst of 429s raises: one scraper, or many readers.
+//   - ip is the address (clientIP). It becomes ECS client.ip, which a collector
+//     takes only as a single address, never as a /64.
+//   - ip_key is clientKey, the limiters' OWN bucket key. Rotating an IPv6
+//     address's low 64 bits is free, so over v6 the /64 is the identity that
+//     means anything. A 429 line and the bucket that produced it name the same
+//     thing, which is the only question a burst of 429s raises: one scraper, or
+//     many readers.
 //
 // Routine lines at INFO rather than kit's DEBUG: this is every request, so the
 // log is a visitor record for a public page, and how long it is kept is a
@@ -446,12 +445,15 @@ func writeTooManyRequests(w http.ResponseWriter, r *http.Request, retryAfter tim
 // A feed, when there is one, gets every logged request.
 func accessLog(feed analytics.Feed) func(http.Handler) http.Handler {
 	o := httpx.AccessLogOptions{
-		ClientIP:     clientKey,
+		ClientIP:     clientIP,
 		RoutineLevel: slog.LevelInfo,
+		Attrs: func(r *http.Request, _ int) []slog.Attr {
+			return []slog.Attr{slog.String("ip_key", clientKey(r))}
+		},
 	}
 	if feed != nil {
-		o.OnRecord = func(r *http.Request, _ string, status int, dur time.Duration) {
-			feed.Enqueue(analytics.EventFrom(r, feedIP(r), status, dur))
+		o.OnRecord = func(r *http.Request, ip string, status int, dur time.Duration) {
+			feed.Enqueue(analytics.EventFrom(r, ip, status, dur))
 		}
 	}
 	return httpx.AccessLog(nil, o)
@@ -474,10 +476,11 @@ func feedPanics(next http.Handler) http.Handler {
 	})
 }
 
-// feedIP is the caller's real address, never clientKey's /64: the collector
-// drops an event whose ip is no address, and keys addresses itself. A malformed
-// forwarded entry falls back to the peer, so it cannot hide the request.
-func feedIP(r *http.Request) string {
+// clientIP is the caller's real address, never clientKey's /64, for the log and
+// the feed: the feed's collector drops an event whose ip is no address, and keys
+// addresses itself. A malformed forwarded entry falls back to the peer, so it
+// cannot hide the request.
+func clientIP(r *http.Request) string {
 	ip := httpx.ClientIP(r, 1)
 	if _, err := netip.ParseAddr(ip); err != nil {
 		return httpx.ClientIP(r, 0)

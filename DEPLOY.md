@@ -183,8 +183,10 @@ The line to look for:
 ```sh
 docker compose logs ismimodown | grep 'banned caller'
 # {…,"log.level":"warn","message":"banned caller for exploit path",…,"client.ip":"165.245.182.166",…,
-#  "labels":{"path":"/wp-login.php","ban":"new","until":"2026-08-09T10:00:36Z"}}
+#  "labels":{"ip_key":"165.245.182.166","path":"/wp-login.php","ban":"new","until":"2026-08-09T10:00:36Z"}}
 ```
+
+`ip_key` is what is banned: the address, or an IPv6 caller's /64.
 
 `ban` is `new` on the first offence and `extended` on a return visit. Repeat
 lines for the same caller are throttled to one an hour — a banned scanner does
@@ -504,7 +506,8 @@ something is told to read them. Once the certificate is good:
   `"duration_ms":429` and any client address containing `429`.
 
   The request log carries `client.ip` and, under `labels`, `method`, `path`,
-  `status`, `duration_ms` and `user_agent`. Anyone can claim to be bingbot in a
+  `status`, `duration_ms`, `user_agent` and `ip_key` (what the limiters count
+  by: the address, or an IPv6 caller's /64). Anyone can claim to be bingbot in a
   user-agent, so identify the caller from `client.ip`: reverse-DNS it (`dig -x`,
   which for a genuine bingbot resolves under `search.msn.com`) or check it
   against Microsoft's published bingbot ranges. A `429` or `403` against an address that resolves

@@ -181,7 +181,7 @@ func TestBanIsLoggedWithKeyAndPath(t *testing.T) {
 	buf := captureLogs(t)
 	h := bannedServer(t)
 
-	getFrom(t, h, "/wp-admin/install.php", "9.9.9.9")
+	getFrom(t, h, "/wp-admin/install.php", "[2001:db8:1:2::7]")
 
 	var found map[string]any
 	for _, entry := range allLogLines(t, buf) {
@@ -195,8 +195,9 @@ func TestBanIsLoggedWithKeyAndPath(t *testing.T) {
 	if found["level"] != "WARN" {
 		t.Errorf("level = %v, want WARN", found["level"])
 	}
-	if found["ip"] != "9.9.9.9" {
-		t.Errorf("ip = %v, want 9.9.9.9", found["ip"])
+	// The ban holds the whole /64; the address that earned it is one of it.
+	if found["ip"] != "2001:db8:1:2::7" || found["ip_key"] != "2001:db8:1:2::/64" {
+		t.Errorf("ip = %v, ip_key = %v, want the address and its /64", found["ip"], found["ip_key"])
 	}
 	if found["path"] != "/wp-admin/install.php" {
 		t.Errorf("path = %v, want the triggering path", found["path"])

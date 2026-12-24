@@ -97,17 +97,19 @@ func TestLoggedCallerIsNotTheSpoofableForwardedEntry(t *testing.T) {
 	}
 }
 
-// The log records the /64 rather than the address, because rotating the low 64
-// bits is free — the block is the only identity that means anything over v6.
-// It is also what the limiter buckets on, so a 429 and its bucket name the same
-// thing.
-func TestLoggedCallerMatchesTheLimiterKey(t *testing.T) {
+// ip becomes ECS client.ip, which must be one address. The /64 stands beside it
+// as ip_key: rotating the low 64 bits is free, and it is what the limiter
+// buckets on, so a 429 and its bucket name the same thing.
+func TestLoggedCallerIsTheAddressAndTheLimiterKey(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/api/dashboard?window=24h", nil)
 	req.RemoteAddr = "[2001:db8:1234:5678:abcd:ef01:2345:6789]:443"
 
 	entry := logOne(t, req)
-	if entry["ip"] != "2001:db8:1234:5678::/64" {
-		t.Errorf("client = %v, want the /64 block", entry["ip"])
+	if entry["ip"] != "2001:db8:1234:5678:abcd:ef01:2345:6789" {
+		t.Errorf("ip = %v, want the address", entry["ip"])
+	}
+	if entry["ip_key"] != "2001:db8:1234:5678::/64" {
+		t.Errorf("ip_key = %v, want the /64 block", entry["ip_key"])
 	}
 }
 
