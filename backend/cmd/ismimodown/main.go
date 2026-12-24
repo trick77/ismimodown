@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"net"
 	"os"
 	"path/filepath"
 	"sync"
@@ -256,8 +257,7 @@ func daemon() error {
 		}
 	}()
 
-	slog.Info("started", "addr", cfg.Addr)
-	err = httpx.Serve(ctx, srv, 15*time.Second)
+	err = httpx.ServeReady(ctx, srv, 15*time.Second, func(net.Addr) { slog.Info("started", "addr", cfg.Addr) })
 	// A failed listen returns with the signal context still live: stop the
 	// loops too, or wg.Wait never returns.
 	stop()
