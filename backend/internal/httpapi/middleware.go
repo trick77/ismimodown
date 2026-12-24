@@ -389,7 +389,7 @@ func banGate(store *ban.Store, next http.Handler) http.Handler {
 // only the repetition, which is why the throttle can afford to be coarse.
 func logBan(key, path, kind string, store *ban.Store) {
 	attrs := []any{
-		"client", key,
+		"ip", key,
 		"path", path,
 		"ban", kind,
 	}

@@ -53,6 +53,13 @@ func String(s string) string {
 	s = queryStringRe.ReplaceAllString(s, "")
 	s = userinfoRe.ReplaceAllString(s, "://")
 	s = bearerRe.ReplaceAllString(s, "Bearer [redacted]")
+	return Key(s)
+}
+
+// Key strips anything shaped like the MiMo key and nothing else, so it can run
+// over every logged string: String would cut a model's reply at its first
+// question mark.
+func Key(s string) string {
 	return keyRe.ReplaceAllString(s, "[redacted]")
 }
 
