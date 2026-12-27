@@ -47,14 +47,15 @@ func handler(dist fs.FS, analyticsOrigin string) http.Handler {
 //
 // Injected by the server, not written into ui/index.html: the collector's host
 // is a deployment setting kept out of this public repo, and the script finds
-// its collector by its own src, so it has to load from there. defer, so it
-// never holds up the page. The tag is built once; the shell is the same bytes
+// its collector by its own src, so it has to load from there. async, not defer:
+// the UI's module script would wait for a collector that does not answer, and
+// the page would stay empty. The tag is built once; the shell is the same bytes
 // for every request.
 //
 // A shell without </head> is served as it is: no tag beats a tag in the wrong
 // place.
 func analyticsScript(origin string) func([]byte, *http.Request) []byte {
-	tag := []byte(`<script src="` + origin + analytics.ScriptPath + `" defer></script>`)
+	tag := []byte(`<script src="` + origin + analytics.ScriptPath + `" async></script>`)
 	var once sync.Once
 	var out []byte
 	return func(index []byte, _ *http.Request) []byte {

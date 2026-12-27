@@ -161,13 +161,13 @@ func headDist() fstest.MapFS {
 	return fstest.MapFS{"index.html": {Data: []byte(`<!doctype html><head><title>x</title></head><div id="root"></div>`)}}
 }
 
-// Configured, the collector's script goes into the head, deferred, loaded from
+// Configured, the collector's script goes into the head, async, loaded from
 // the collector itself: trakk.js finds where to post by its own src.
 func TestShellCarriesTheAnalyticsScriptWhenConfigured(t *testing.T) {
 	rec := httptest.NewRecorder()
 	handler(headDist(), "https://analytics.example.com").ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
 
-	want := `<script src="https://analytics.example.com/trakk.js" defer></script></head>`
+	want := `<script src="https://analytics.example.com/trakk.js" async></script></head>`
 	if body := rec.Body.String(); !strings.Contains(body, want) {
 		t.Errorf("shell = %s, want it to carry %s", body, want)
 	}
